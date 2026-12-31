@@ -45,6 +45,7 @@ extern crate alloc;
 mod compat;
 mod context;
 mod fbank;
+mod itn;
 mod kernels;
 pub mod lid;
 mod model;
@@ -69,6 +70,7 @@ use alloc::vec::Vec;
 
 pub use context::DEFAULT_CONTEXT_SCORE;
 pub use file::Transcription;
+pub use itn::normalize_zh;
 pub use session::Session;
 pub use vad::{Vad, VadState};
 
@@ -112,7 +114,7 @@ fn one_lang(codes: &[&str], lang: &str) -> Result<usize, String> {
 }
 
 /// A recognized word: its text (with punctuation) and times (s from the start of the audio). `join`: written without a
-/// space before it (Khmer: a word is cut into syllables, Chinese into characters, each with its own times).
+/// space before it (Khmer syllables, Chinese characters). A normalized Chinese number covers the original time span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
     pub text: String,

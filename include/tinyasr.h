@@ -154,6 +154,8 @@ void tinyasr_session_set_context(tinyasr_session *s, const char *title, const ch
  * Use the selected script, e.g. "云启科技、通义千问" for zh-Hans. NULL or empty clears. Strings are read during
  * this call only. Score per token (<= 0 uses 1.3). Requires beam > 1 (or 0 for default), on full-context passes. */
 void tinyasr_session_set_hotwords(tinyasr_session *s, const char *hotwords, float score);
+/* Chinese number/date formatting, enabled by default for zh. Set to 0 before feeding audio for raw text. */
+void tinyasr_session_set_chinese_itn(tinyasr_session *s, int enabled);
 void tinyasr_session_free(tinyasr_session *s);
 
 /* A recorded file, fed in chunks (16 kHz mono float; lang (exactly one), beam and err as for sessions): only the full-context pass,
@@ -166,6 +168,8 @@ void tinyasr_file_set_context(tinyasr_file *f, const char *title, const char *de
                               const char *caption, float score);
 /* Same list format, score and beam requirements as tinyasr_session_set_hotwords. */
 void tinyasr_file_set_hotwords(tinyasr_file *f, const char *hotwords, float score);
+/* Same as tinyasr_session_set_chinese_itn. */
+void tinyasr_file_set_chinese_itn(tinyasr_file *f, int enabled);
 void tinyasr_file_push(tinyasr_file *f, const float *pcm, size_t n);
 void tinyasr_file_finish(tinyasr_file *f);
 const char *tinyasr_file_lang(const tinyasr_file *f);

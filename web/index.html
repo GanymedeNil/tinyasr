@@ -67,6 +67,7 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
     </select>
   </div>
   <div class="sub" id="hotword-help">可选，最多 64 个词，用逗号、顿号或换行分隔。简繁体请与识别语言保持一致。</div>
+  <label><input type="checkbox" id="itn" checked> 中文数字、日期和时间转换</label>
   <div id="dl" hidden></div>
   <div id="status">Loading…</div>
   <div id="lid" hidden></div>
@@ -163,7 +164,7 @@ function load(file, buf) {
 }
 // A session / file takes exactly one language (tinylid picks it, below); without one, or with several, the library
 // returns NULL and says why
-function create({ file, lang, bias }, live) {
+function create({ file, lang, bias, itn }, live) {
   const l = cstr(lang || ""), err = x.tinyasr_alloc(512);
   mem()[err] = 0;
   // Biasing needs beam search (0 selects the library default of 4). Keep greedy when empty.
@@ -173,6 +174,8 @@ function create({ file, lang, bias }, live) {
   const e = str(err);
   free(l); x.tinyasr_dealloc(err, 512);
   if (!p) throw new Error(e || "could not start recognition");
+  const setItn = live ? x.tinyasr_session_set_chinese_itn : x.tinyasr_file_set_chinese_itn;
+  setItn(p, itn ? 1 : 0);
   if (bias) {
     const words = cstr(bias.words);
     const set = live ? x.tinyasr_session_set_hotwords : x.tinyasr_file_set_hotwords;
@@ -603,10 +606,10 @@ function onWorker(ev) {
     busy(false);
   }
 }
-function busy(b) { ["mic", "model", "lang", "file", "hotwords", "score"].forEach(id => $(id).disabled = b); }
-function hotwords() {
+function busy(b) { ["mic", "model", "lang", "file", "hotwords", "score", "itn"].forEach(id => $(id).disabled = b); }
+function textOptions() {
   const words = $("hotwords").value.trim();
-  return words ? { words, score: +$("score").value } : null;
+  return { bias: words ? { words, score: +$("score").value } : null, itn: $("itn").checked };
 }
 // the language to recognize in: always one (picked by hand, or the last one tinylid was sure of)
 const theLang = () => auto() ? lastLang() : $("lang").value;
@@ -696,7 +699,7 @@ $("mic").onclick = async () => {
     await getModel(mi);
     recAudio = [];
     newPara();  // a new recording, a new paragraph
-    const rec = { lang: startLang, file: MODELS[mi].file, bias: hotwords(), step: 0, busy: false, done: false, para: paras[paras.length - 1] };
+    const rec = { lang: startLang, file: MODELS[mi].file, options: textOptions(), step: 0, busy: false, done: false, para: paras[paras.length - 1] };
     let peak = 0, heard = 0, raw = true;
     const onChunk = x => {
       for (const v of x) peak = Math.max(peak, Math.abs(v));
@@ -718,7 +721,7 @@ $("mic").onclick = async () => {
       if (auto()) autoStep(rec);
     };
     const { stream, ctx } = await openMic(true, onChunk);
-    worker.postMessage({ type: "start", file: rec.file, lang: code(rec.file, startLang || theLang()), bias: rec.bias });
+    worker.postMessage({ type: "start", file: rec.file, lang: code(rec.file, startLang || theLang()), ...rec.options });
     recording = { stream, ctx, rec };
     $("mic").disabled = false; $("mic").textContent = "■ Stop"; $("mic").classList.add("on");
     status(auto() ? `Listening… (${esc(langName(startLang))}, detecting the language)` : "Listening…");
@@ -778,7 +781,7 @@ async function switchTo(rec, r, sure = true) {
   if ((recording && recording.rec !== rec) || fileMode || rec.cleared || (rec.done && paras[paras.length - 1] !== rec.para)) return;  // something newer started meanwhile
   rec.lang = r.lang; rec.file = MODELS[mi].file;
   const live = recording?.rec === rec;
-  worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), bias: rec.bias, chunks: recAudio.map(c => c.slice()), finish: !live });
+  worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), ...rec.options, chunks: recAudio.map(c => c.slice()), finish: !live });
   const what = `${esc(langName(r.lang))} (${sure ? "detected" : "likeliest, not sure"}, ${Math.round(100 * r.p)}%)`;
   status(live ? `Listening… ${what}` : `Done: ${what}`);
 }
@@ -879,7 +882,7 @@ async function transcribeFile(f) {
       await getModel(mi2);
     } else await getModel(mi);
     status("Transcribing…");
-    worker.postMessage({ type: "file", file, x, lang: code(file, L), bias: hotwords() }, [x.buffer]);
+    worker.postMessage({ type: "file", file, x, lang: code(file, L), ...textOptions() }, [x.buffer]);
   } catch (err) { busy(false); status("Could not decode the file: " + esc(err.message)); }
 }
 $("file").onchange = () => {

@@ -18,6 +18,7 @@ pub const DEFAULT_CONTEXT_SCORE: f32 = 1.3;
 
 /// Maximum number of extracted phrases kept in a context graph.
 const MAX_PHRASES: usize = 32;
+pub(crate) const MAX_HOTWORDS: usize = MAX_PHRASES * 2;
 const MAX_TOKENS: usize = 12;
 
 /// Explicit lists from C and the web demo. Keep spaces inside multi-word names.
@@ -26,7 +27,7 @@ pub(crate) fn hotword_list(text: &str) -> Vec<&str> {
     text.split(['\n', '\r', '\t', ',', '，', '、', ';', '；'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .take(MAX_PHRASES * 2)
+        .take(MAX_HOTWORDS)
         .collect()
 }
 
@@ -69,7 +70,7 @@ impl ContextGraph {
         let score = if score > 0.0 && score.is_finite() { score } else { DEFAULT_CONTEXT_SCORE };
         let bpe = BpeEncoder::new(pieces, allowed_ids);
         let mut seqs: Vec<Vec<u32>> = Vec::new();
-        for &raw in phrases.iter().take(MAX_PHRASES * 2) {
+        for &raw in phrases.iter().take(MAX_HOTWORDS) {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
                 continue;
@@ -363,7 +364,7 @@ impl<'a> BpeEncoder<'a> {
 /// Extract the top rare / OOV words and title bigrams from prioritized raw text sources using the model's BPE vocab.
 ///
 /// Drops common words that encode to a single BPE token (meaning the model already knows them well),
-/// URLs, emails, pure numbers, short (<3 char) tokens, and unpronounceable strings.
+/// URLs, emails, pure numbers, short tokens (under two characters for Han, three otherwise), and unpronounceable strings.
 pub fn extract_phrases(pieces: &[String], allowed_ids: &[u32], sources: &[(&str, f32)], max_phrases: usize) -> Vec<String> {
     if max_phrases == 0 || sources.is_empty() || pieces.is_empty() {
         return Vec::new();

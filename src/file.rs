@@ -45,6 +45,7 @@ pub struct Transcription<'m> {
     para: crate::tinypar::ParaState,
     pending: alloc::collections::VecDeque<Vec<Word>>, // multi-piece lookahead (~4 pieces) when tinypar is bound
     ctx_graph: Option<crate::context::ContextGraph>, // context biasing
+    itn: crate::itn::ChineseItn,
     eof: bool,
 }
 
@@ -61,7 +62,7 @@ impl<'m> Transcription<'m> {
             vad: VadState::new(), vad_in: false, vad_done: 0,
             lang, beam: beam.max(1), open0: 0, ctx: 0, eou_tried_to: 0, ended: true, last_end: 0.0,
             para: crate::tinypar::ParaState::new(), pending: alloc::collections::VecDeque::new(),
-            ctx_graph: None, eof: false,
+            ctx_graph: None, itn: crate::itn::ChineseItn::new(), eof: false,
         })
     }
 
@@ -70,6 +71,7 @@ impl<'m> Transcription<'m> {
     /// Common words that the model already knows as a single BPE token are filtered out automatically.
     /// Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear biasing.
     pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
+        self.itn.protect(&[]);
         if sources.is_empty() || sources.iter().all(|(s, w)| s.trim().is_empty() || *w <= 0.0) {
             self.ctx_graph = None;
             return;
@@ -81,11 +83,18 @@ impl<'m> Transcription<'m> {
     /// Requires beam > 1. Each token earns `score` (<= 0 uses [`crate::DEFAULT_CONTEXT_SCORE`]).
     /// Pass `&[]` to clear.
     pub fn set_context_phrases(&mut self, phrases: &[&str], score: f32) {
+        self.itn.protect(phrases);
         if phrases.is_empty() {
             self.ctx_graph = None;
             return;
         }
         self.ctx_graph = self.m.asr.build_context_phrases(self.lang, phrases, score);
+    }
+
+    /// Enable or disable Chinese number and date formatting before feeding audio.
+    /// Enabled by default for `zh` languages. Explicit hotwords keep their spelling.
+    pub fn set_chinese_itn(&mut self, enabled: bool) {
+        self.itn.enabled = enabled;
     }
 
     /// Append a chunk of 16 kHz mono f32 samples. Ignored after [`Self::finish`].
@@ -211,7 +220,8 @@ impl<'m> Transcription<'m> {
         if let Some(&(_, e)) = sp.last() {
             self.last_end = e as f64;
         }
-        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
+        let words = ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect();
+        self.itn.words(self.lang(), words)
     }
 }
 

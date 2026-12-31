@@ -88,6 +88,7 @@ pub struct Session<'m> {
     last_frozen: Vec<(f64, String)>, // last few frozen words (end s, norm) to dedup late stream tail after freeze
     committed: Vec<Vec<Word>>, // kept only when tinypar is set, to format with full context at finish()
     ctx_graph: Option<crate::context::ContextGraph>, // context biasing for full-context re-decodes
+    itn: crate::itn::ChineseItn,
 }
 
 impl<'m> Session<'m> {
@@ -140,12 +141,14 @@ impl<'m> Session<'m> {
             last_frozen: Vec::new(),
             committed: Vec::new(),
             ctx_graph: None,
+            itn: crate::itn::ChineseItn::new(),
         })
     }
 
     /// Bias full-context re-decodes toward rare / OOV words automatically extracted from prioritized raw text sources
     /// `(text, weight)`. Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear.
     pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
+        self.itn.protect(&[]);
         if sources.is_empty() || sources.iter().all(|(s, w)| s.trim().is_empty() || *w <= 0.0) {
             self.ctx_graph = None;
             return;
@@ -157,11 +160,18 @@ impl<'m> Session<'m> {
     /// Applies to full-context re-decodes with beam > 1. The greedy streaming tail is unchanged.
     /// Each token earns `score` (<= 0 uses [`crate::DEFAULT_CONTEXT_SCORE`]). Pass `&[]` to clear.
     pub fn set_context_phrases(&mut self, phrases: &[&str], score: f32) {
+        self.itn.protect(phrases);
         if phrases.is_empty() {
             self.ctx_graph = None;
             return;
         }
         self.ctx_graph = self.m.asr.build_context_phrases(self.lang, phrases, score);
+    }
+
+    /// Enable or disable Chinese number and date formatting before feeding audio.
+    /// Enabled by default for `zh` languages. Explicit hotwords keep their spelling.
+    pub fn set_chinese_itn(&mut self, enabled: bool) {
+        self.itn.enabled = enabled;
     }
 
     /// The session's language: the model's own code for the one given.
@@ -241,7 +251,8 @@ impl<'m> Session<'m> {
         let mut ws: Vec<W> = ws.iter().zip(texts).map(|(w, text)| W { w: text, ..w.clone() }).collect();
         ws = units(ws, self.m.asr.langs[self.lang].units);
         let sp = spans(&ws, from, |f| usize::try_from(f - f0).ok().and_then(|i| self.vf.get(i).copied()));
-        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
+        let words = ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect();
+        self.itn.words(self.lang(), words)
     }
 
     fn stream_words(&self) -> Vec<W> {

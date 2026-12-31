@@ -2,7 +2,15 @@
 
 **tinyasr** is a lightweight speech recognition library and collection of quantized INT4 Zipformer models bringing competitive, multilingual ASR accuracy at a tiny download size (~30–38 MiB per model) for 75 languages to every device — mobile, desktop, and browser (WebAssembly).
 
-**Live Web Demo**: https://dkaraush.github.io/tinyasr/web/
+### 中文热词与数字转换
+
+这个 fork 支持简繁体中文热词，以及年份、日期、时刻、金额、百分比、分数和连续读数的书面化。沿用仓库里的中文模型，录音和文件转写都可用。
+
+在仓库根目录运行 `python3 -m http.server 8000 --bind 127.0.0.1`，打开[本地演示](http://127.0.0.1:8000/web/)，选择 Chinese 和简体或繁体。在「中文热词」中填入 `李沐阳、云启科技、通义千问`，再录音或选择文件。数字转换默认开启，可独立关闭。
+
+详见[中文使用说明、Rust 和 C 接口、转换示例](docs/chinese.md)。
+
+**Upstream Web Demo** (original version): https://dkaraush.github.io/tinyasr/web/
 
 **HuggingFace**: https://huggingface.co/TelegramMessenger/TinyASR
 

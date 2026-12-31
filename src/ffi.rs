@@ -486,6 +486,15 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
     s.s.set_context(&sources, score);
 }
 
+/// Toggle Chinese number and date formatting (enabled by default).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_session_set_chinese_itn(s: *mut CSession, enabled: i32) {
+    // SAFETY: s is null or came from tinyasr_session_new.
+    if let Some(s) = unsafe { s.as_mut() } {
+        s.s.set_chinese_itn(enabled != 0);
+    }
+}
+
 /// Replace a session's context with an explicit UTF-8 hotword list. NULL or empty clears it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tinyasr_session_set_hotwords(s: *mut CSession, hotwords: *const c_char, score: f32) {
@@ -542,6 +551,15 @@ pub unsafe extern "C" fn tinyasr_file_set_context(
     let (t, d, c) = unsafe { (text(title), text(description), text(caption)) };
     let sources = [(t, 2.0f32), (c, 1.3f32), (d, 1.0f32)];
     f.f.set_context(&sources, score);
+}
+
+/// Toggle Chinese number and date formatting (enabled by default).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_file_set_chinese_itn(f: *mut CFile, enabled: i32) {
+    // SAFETY: f is null or came from tinyasr_file_new.
+    if let Some(f) = unsafe { f.as_mut() } {
+        f.f.set_chinese_itn(enabled != 0);
+    }
 }
 
 /// Replace a file's context with an explicit UTF-8 hotword list. NULL or empty clears it.
