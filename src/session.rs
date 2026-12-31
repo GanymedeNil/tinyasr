@@ -157,7 +157,8 @@ impl<'m> Session<'m> {
     }
 
     /// Replace context with up to 64 hotwords (e.g. `&["云启科技", "通义千问"]` for `zh-Hans`).
-    /// Applies to full-context re-decodes with beam > 1. The greedy streaming tail is unchanged.
+    /// Beam bias applies to full-context re-decodes with beam > 1. At any beam width,
+    /// Chinese ITN also uses the spellings for contextual pinyin correction.
     /// Each token earns `score` (<= 0 uses [`crate::DEFAULT_CONTEXT_SCORE`]). Pass `&[]` to clear.
     pub fn set_context_phrases(&mut self, phrases: &[&str], score: f32) {
         self.itn.protect(phrases);

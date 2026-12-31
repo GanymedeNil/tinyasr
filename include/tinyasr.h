@@ -152,7 +152,8 @@ void tinyasr_session_set_context(tinyasr_session *s, const char *title, const ch
                                  const char *caption, float score);
 /* Replace context with up to 64 explicit UTF-8 phrases, separated by newlines, tabs, commas, semicolons or ，、；.
  * Use the selected script, e.g. "云启科技、通义千问" for zh-Hans. NULL or empty clears. Strings are read during
- * this call only. Score per token (<= 0 uses 1.3). Requires beam > 1 (or 0 for default), on full-context passes. */
+ * this call only. Beam bias (per-token score, <= 0 uses 1.3) requires beam > 1 or 0 for default.
+ * Chinese ITN also matches the supplied spellings by pinyin and local context at any beam width. */
 void tinyasr_session_set_hotwords(tinyasr_session *s, const char *hotwords, float score);
 /* Chinese number/date formatting and contextual name correction, on by default for zh.
  * Set to 0 before feeding audio to disable both while retaining hotword bias in beam search. */

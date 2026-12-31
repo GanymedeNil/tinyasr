@@ -80,7 +80,8 @@ impl<'m> Transcription<'m> {
     }
 
     /// Replace context with up to 64 hotwords (e.g. `&["雲啟科技", "通義千問"]` for `zh-Hant`).
-    /// Requires beam > 1. Each token earns `score` (<= 0 uses [`crate::DEFAULT_CONTEXT_SCORE`]).
+    /// With beam > 1 each token earns `score` (<= 0 uses [`crate::DEFAULT_CONTEXT_SCORE`]).
+    /// Chinese ITN also uses the spellings for contextual pinyin correction at any beam width.
     /// Pass `&[]` to clear.
     pub fn set_context_phrases(&mut self, phrases: &[&str], score: f32) {
         self.itn.protect(phrases);

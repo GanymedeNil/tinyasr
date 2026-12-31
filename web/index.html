@@ -60,14 +60,14 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
   </div>
   <div class="bar hotword-bar">
     <label for="hotwords">中文热词 / Hotwords</label>
-    <textarea id="hotwords" rows="2" placeholder="百度、李沐阳、云启科技、通义千问" aria-describedby="hotword-help"></textarea>
+    <textarea id="hotwords" rows="2" placeholder="张炜、林语彤、星宸助手" aria-describedby="hotword-help"></textarea>
     <label for="score">权重 / Score</label>
     <select id="score">
       <option>1.3</option><option selected>2.0</option><option>2.5</option><option>3.0</option>
     </select>
   </div>
-  <div class="sub" id="hotword-help">可选，最多 64 个词，用逗号、顿号或换行分隔。简繁体请与识别语言保持一致。</div>
-  <label><input type="checkbox" id="itn" checked> 中文数字、日期、时间转换与同音词纠错</label>
+  <div class="sub" id="hotword-help">填写目标写法，最多 64 个词，用逗号、顿号或换行分隔。简繁体请与识别语言保持一致。留空关闭热词和拼音纠错。</div>
+  <label><input type="checkbox" id="itn" checked> 中文数字、日期、时间转换与拼音纠错</label>
   <div id="dl" hidden></div>
   <div id="status">Loading…</div>
   <div id="lid" hidden></div>

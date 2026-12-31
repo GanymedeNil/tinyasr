@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 mod homophones;
+mod pinyin;
 use homophones::Hints;
 
 /// Format spoken Chinese numbers, dates, clocks and fractions without loading a model.
@@ -20,10 +21,10 @@ pub fn normalize_zh(text: &str) -> String {
     normalize_zh_with_hotwords(text, &[])
 }
 
-/// As [`normalize_zh`], with explicit names to preserve and disambiguate.
+/// As [`normalize_zh`], with contextual Mandarin pinyin matching for explicit hotwords.
 ///
 /// ```
-/// assert_eq!(tinyasr::normalize_zh_with_hotwords("打开100度，水温100度", &["百度"]), "打开百度，水温100度");
+/// assert_eq!(tinyasr::normalize_zh_with_hotwords("请联系张伟老师", &["张炜"]), "请联系张炜老师");
 /// ```
 pub fn normalize_zh_with_hotwords(text: &str, phrases: &[&str]) -> String {
     let mut itn = ChineseItn::new();
@@ -75,13 +76,9 @@ impl ChineseItn {
         let mut out = Vec::new();
         let mut start = 0;
         for (span, value) in self.hints.corrections(text) {
-            // Both neighbours can identify the same conjunction.
-            if span.start < start {
-                continue;
-            }
             number_edits(&text[start..span.start], start, &self.protected, &mut out);
             start = span.end;
-            out.push((span, value));
+            spelling_edits(text, span, value, &mut out);
         }
         number_edits(&text[start..], start, &self.protected, &mut out);
         out
@@ -91,7 +88,12 @@ impl ChineseItn {
     /// merged words. Work backwards so untouched offsets (including punctuation)
     /// stay valid even when the replacement changes the byte count.
     pub fn words(&self, lang: &str, mut words: Vec<Word>) -> Vec<Word> {
-        if !self.enabled || !lang.split(['-', '_']).next().is_some_and(|l| l.eq_ignore_ascii_case("zh")) {
+        if !self.enabled
+            || !lang
+                .split(['-', '_'])
+                .next()
+                .is_some_and(|l| l.eq_ignore_ascii_case("zh"))
+        {
             return words;
         }
         let mut text = String::new();
@@ -120,6 +122,49 @@ impl ChineseItn {
             }
         }
         words
+    }
+}
+
+// Keep character timestamps for substitutions. When one written number maps
+// to several sounds, merge only the changed middle of the word.
+fn spelling_edits(text: &str, span: Range<usize>, value: String, out: &mut Vec<(Range<usize>, String)>) {
+    let src = &text[span.clone()];
+    // A space inserted for join=false belongs to neither timed word. Do not
+    // trim the edit down to a byte range ending inside that virtual space.
+    if src.contains(char::is_whitespace) {
+        out.push((span, value));
+        return;
+    }
+    if src.chars().count() == value.chars().count() {
+        for ((i, c), d) in src.char_indices().zip(value.chars()) {
+            if c != d {
+                let pos = span.start + i;
+                out.push((pos..pos + c.len_utf8(), d.to_string()));
+            }
+        }
+        return;
+    }
+    let same = |(a, b): &(char, char)| a == b;
+    let left: usize = src
+        .chars()
+        .zip(value.chars())
+        .take_while(same)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    let right: usize = src[left..]
+        .chars()
+        .rev()
+        .zip(value[left..].chars().rev())
+        .take_while(same)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    if left + right >= src.len().min(value.len()) {
+        out.push((span, value));
+    } else {
+        out.push((
+            span.start + left..span.end - right,
+            value[left..value.len() - right].into(),
+        ));
     }
 }
 
@@ -299,6 +344,13 @@ fn clock(before: &str, s: &str, raw: &str) -> Option<(usize, String)> {
 /// unit or another strong cue, so 一起, 一点也不 and 星期五 keep their spelling.
 fn expression(before: &str, s: &str, raw: &str) -> Option<(usize, String)> {
     let tail = &s[raw.len()..];
+    if tail.starts_with('度')
+        && raw.chars().count() == 1
+        && homophones::measurement(before)
+        && let Some(scale) = unit(raw.chars().next()?)
+    {
+        return Some((raw.len(), scale.to_string()));
+    }
     if let Some(rhs) = tail.strip_prefix("分之") {
         let unsigned = rhs.strip_prefix(['负', '負']).unwrap_or(rhs);
         let sign = if rhs == unsigned { "" } else { "-" };
@@ -325,10 +377,11 @@ fn expression(before: &str, s: &str, raw: &str) -> Option<(usize, String)> {
     }
     let (n, value) = scalar(s)?;
     let count = raw.chars().count();
-    let date = tail.starts_with('年') || raw.starts_with(['零', '〇', '0']) && tail.starts_with(['月', '日', '号', '號']);
+    let date =
+        tail.starts_with('年') || raw.starts_with(['零', '〇', '0']) && tail.starts_with(['月', '日', '号', '號']);
     let measured = tail.starts_with([
-        '年', '月', '日', '号', '號', '元', '块', '塊', '岁', '歲', '米', '克', '斤', '吨', '噸', '秒', '折', '倍', '层',
-        '層',
+        '年', '月', '日', '号', '號', '元', '块', '塊', '岁', '歲', '米', '克', '斤', '吨', '噸', '秒', '折', '倍',
+        '层', '層',
     ]) || starts(
         tail,
         &[
@@ -378,9 +431,11 @@ fn number_edits(text: &str, offset: usize, protected: &[String], out: &mut Vec<(
         .chain(["一起", "一共", "一样", "一樣", "一直"])
     {
         keep.extend(text.match_indices(phrase).filter_map(|(i, p)| {
-            // The last two characters of 一百度 or 两百度 are part of a quantity.
             let end = i + p.len();
-            if p == "百度" && text[..i].ends_with(numeral) || p.chars().all(numeral) && text[end..].starts_with('度') {
+            // A hotword starting with a place value can overlap a measured quantity.
+            let scale_in_quantity = p.starts_with(|c| unit(c).is_some())
+                && (text[..i].ends_with(numeral) || p.ends_with('度') && homophones::measurement(&text[..i]));
+            if scale_in_quantity || p.chars().all(numeral) && text[end..].starts_with('度') {
                 None
             } else {
                 Some(i..end)
@@ -425,7 +480,10 @@ fn scan(text: &str, offset: usize, out: &mut Vec<(Range<usize>, String)>) {
             continue;
         }
         let before = &text[..i];
-        if before.ends_with("星期") || before.ends_with(['周', '週']) || before.ends_with("礼拜") || before.ends_with("禮拜")
+        if before.ends_with("星期")
+            || before.ends_with(['周', '週'])
+            || before.ends_with("礼拜")
+            || before.ends_with("禮拜")
         {
             i += c.len_utf8();
             continue;
