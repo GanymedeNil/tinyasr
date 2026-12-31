@@ -468,7 +468,7 @@ pub unsafe extern "C" fn tinyasr_session_lang(s: *const CSession) -> *const c_ch
 /// Set context biasing for a live session's full-context re-decodes from raw text (any may be NULL/empty):
 /// `title` (highest priority: chat/contact/channel name), `description` (chat description / user bio),
 /// `caption` (media caption). Common 1-piece words are automatically filtered out using the model's BPE vocabulary.
-/// `score <= 0` uses the default (`1.5`). Passing all NULL/empty clears biasing.
+/// `score <= 0` uses the default (`1.3`). Passing all NULL/empty clears biasing.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tinyasr_session_set_context(
     s: *mut CSession,
@@ -484,6 +484,16 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
     let (t, d, c) = unsafe { (text(title), text(description), text(caption)) };
     let sources = [(t, 2.0f32), (c, 1.3f32), (d, 1.0f32)];
     s.s.set_context(&sources, score);
+}
+
+/// Replace a session's context with an explicit UTF-8 hotword list. NULL or empty clears it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_session_set_hotwords(s: *mut CSession, hotwords: *const c_char, score: f32) {
+    // SAFETY: s is null or came from tinyasr_session_new; hotwords is null or NUL-terminated.
+    if let Some(s) = unsafe { s.as_mut() } {
+        let phrases = crate::context::hotword_list(unsafe { text(hotwords) });
+        s.s.set_context_phrases(&phrases, score);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -516,7 +526,7 @@ pub unsafe extern "C" fn tinyasr_file_new(m: *const Models, lang: *const c_char,
 /// Set context biasing for a file transcription from raw text (any may be NULL/empty):
 /// `title` (highest priority: chat/contact/channel name), `description` (chat description / user bio),
 /// `caption` (video caption). Common 1-piece words are automatically filtered out using the model's BPE vocabulary.
-/// `score <= 0` uses the default (`1.5`). Passing all NULL/empty clears biasing.
+/// `score <= 0` uses the default (`1.3`). Passing all NULL/empty clears biasing.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tinyasr_file_set_context(
     f: *mut CFile,
@@ -532,6 +542,16 @@ pub unsafe extern "C" fn tinyasr_file_set_context(
     let (t, d, c) = unsafe { (text(title), text(description), text(caption)) };
     let sources = [(t, 2.0f32), (c, 1.3f32), (d, 1.0f32)];
     f.f.set_context(&sources, score);
+}
+
+/// Replace a file's context with an explicit UTF-8 hotword list. NULL or empty clears it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_file_set_hotwords(f: *mut CFile, hotwords: *const c_char, score: f32) {
+    // SAFETY: f is null or came from tinyasr_file_new; hotwords is null or NUL-terminated.
+    if let Some(f) = unsafe { f.as_mut() } {
+        let phrases = crate::context::hotword_list(unsafe { text(hotwords) });
+        f.f.set_context_phrases(&phrases, score);
+    }
 }
 
 /// Append `n` samples (16 kHz mono float) to the file transcription.

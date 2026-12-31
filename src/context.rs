@@ -18,6 +18,22 @@ pub const DEFAULT_CONTEXT_SCORE: f32 = 1.3;
 
 /// Maximum number of extracted phrases kept in a context graph.
 const MAX_PHRASES: usize = 32;
+const MAX_TOKENS: usize = 12;
+
+/// Explicit lists from C and the web demo. Keep spaces inside multi-word names.
+#[cfg(feature = "c-api")]
+pub(crate) fn hotword_list(text: &str) -> Vec<&str> {
+    text.split(['\n', '\r', '\t', ',', '，', '、', ';', '；'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .take(MAX_PHRASES * 2)
+        .collect()
+}
+
+fn is_han(c: char) -> bool {
+    matches!(c, '〇' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}'
+        | '\u{20000}'..='\u{2FA1F}' | '\u{30000}'..='\u{323AF}')
+}
 
 #[derive(Clone, Debug)]
 struct Node {
@@ -48,7 +64,7 @@ impl ContextGraph {
     }
 
     /// Build a context graph from explicit phrases using `pieces` and `allowed_ids`.
-    /// Returns `None` if none of the phrases encode into >= 2 valid tokens.
+    /// Explicit Han phrases can be a single token. Other phrases need at least two.
     pub fn from_phrases(pieces: &[String], allowed_ids: &[u32], phrases: &[&str], score: f32) -> Option<Self> {
         let score = if score > 0.0 && score.is_finite() { score } else { DEFAULT_CONTEXT_SCORE };
         let bpe = BpeEncoder::new(pieces, allowed_ids);
@@ -69,12 +85,30 @@ impl ContextGraph {
             if titled != trimmed && titled != lower {
                 variants.push(titled);
             }
-            for v in variants {
-                if let Some(ids) = bpe.encode_phrase(&v) {
-                    if ids.len() >= 2 && ids.len() <= 12 && !seqs.contains(&ids) {
+            let han = trimmed.chars().any(is_han);
+            let mut add = |ids: Option<Vec<u32>>| {
+                if let Some(ids) = ids {
+                    if (han || ids.len() >= 2) && ids.len() <= MAX_TOKENS && !seqs.contains(&ids) {
                         seqs.push(ids);
                     }
                 }
+            };
+            for v in variants {
+                if han {
+                    // Chinese has no word boundary between adjacent Han words. The model
+                    // can emit 中国 as one piece or as 中 + 国, even within a longer name.
+                    let bare = v.split_whitespace().collect::<Vec<_>>().join("▁");
+                    if let Some(ids) = bpe.encode(&bare) {
+                        let n = bare.chars().count();
+                        if ids.len() < n && n <= MAX_TOKENS && bare.chars().all(is_han) {
+                            add(bpe.encode_chars(&bare));
+                        }
+                        add(Some(ids));
+                    }
+                }
+                // Also cover fused sentence-initial pieces such as ▁我们. A separate
+                // leading ▁ needs no bonus: the bare match already starts after it.
+                add(bpe.encode_phrase(&v).filter(|ids| !han || pieces[ids[0] as usize] != "▁"));
             }
         }
         if seqs.is_empty() {
@@ -256,6 +290,19 @@ impl<'a> BpeEncoder<'a> {
         let mut s = String::with_capacity(word.len() + 3);
         s.push('▁');
         s.push_str(word);
+        self.encode(&s)
+    }
+
+    /// Alternative character-by-character emission, restricted to this language's IDs.
+    fn encode_chars(&self, word: &str) -> Option<Vec<u32>> {
+        word.chars().map(|c| {
+            let mut buf = [0; 4];
+            let ch: &str = c.encode_utf8(&mut buf);
+            self.allowed.iter().copied().find(|&id| self.pieces[id as usize] == ch)
+        }).collect()
+    }
+
+    fn encode(&self, s: &str) -> Option<Vec<u32>> {
         let n = s.len();
         // dp[i] = (piece_count, piece_id_sum, prev_byte_pos, piece_id)
         let mut dp: Vec<(usize, u64, usize, u32)> = vec![(usize::MAX, u64::MAX, 0, 0); n + 1];
@@ -343,18 +390,20 @@ pub fn extract_phrases(pieces: &[String], allowed_ids: &[u32], sources: &[(&str,
         let mut prev_sent_end = true;
         let mut prev_title_word: Option<(String, usize)> = None;
 
-        for raw in text.split_whitespace() {
+        for raw in text.split(|c: char| c.is_whitespace() || "，、；：。！？《》「」【】（）".contains(c)).filter(|s| !s.is_empty()) {
             let ends_sent = raw.ends_with(['.', '!', '?', '…', '\n']);
             let cleaned = clean_token(raw);
             let char_len = cleaned.chars().count();
-            if char_len < 3 || char_len > 32 || !is_pronounceable(cleaned) {
+            let han = cleaned.chars().any(is_han);
+            if char_len < (if han { 2 } else { 3 }) || char_len > 32 || !is_pronounceable(cleaned) {
                 prev_sent_end = ends_sent;
                 prev_title_word = None;
                 continue;
             }
 
             let lower = to_lower(cleaned);
-            let Some(lower_ids) = bpe.encode_word(&lower) else {
+            let ids = if han { bpe.encode(&lower) } else { bpe.encode_word(&lower) };
+            let Some(lower_ids) = ids else {
                 prev_sent_end = ends_sent;
                 prev_title_word = None;
                 continue;
@@ -384,7 +433,7 @@ pub fn extract_phrases(pieces: &[String], allowed_ids: &[u32], sources: &[(&str,
 
             // For chat/contact titles (e.g. "Pavel Durov"), also consider adjacent 2-word names
             // when at least one word is rare or capitalized.
-            if is_title && n_pieces <= 6 {
+            if is_title && !han && n_pieces <= 6 {
                 if let Some((ref prev_w, prev_n)) = prev_title_word {
                     if prev_n + n_pieces >= 3 && prev_n + n_pieces <= 9 {
                         let mut bigram = String::with_capacity(prev_w.len() + 1 + cleaned.len());
@@ -494,6 +543,62 @@ fn title_case(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bonus(cg: &ContextGraph, tokens: &[u32]) -> f32 {
+        let mut state = 0;
+        let mut total = 0.0;
+        for &id in tokens {
+            let (next, delta) = cg.step(state, id);
+            total += delta;
+            state = next;
+        }
+        total + cg.finalize(state)
+    }
+
+    #[test]
+    fn han_hotwords_match_inside_sentences_and_at_the_start() {
+        let pieces = ["<blk>", "▁", "我", "们", "我们", "▁我们", "去", "云", "启", "科", "技"].map(String::from);
+        let allowed: Vec<u32> = (0..pieces.len() as u32).collect();
+        let cg = ContextGraph::from_phrases(&pieces, &allowed, &["我们", "云启科技", "云启科技"], 2.0).unwrap();
+        assert_eq!(bonus(&cg, &[4]), 2.0); // single-token explicit phrase
+        assert_eq!(bonus(&cg, &[2, 3]), 4.0); // same text, separate characters
+        assert_eq!(bonus(&cg, &[5]), 2.0); // fused initial marker
+        assert_eq!(bonus(&cg, &[6, 7, 8, 9, 10]), 8.0); // 去云启科技
+        assert_eq!(bonus(&cg, &[1, 7, 8, 9, 10]), 8.0);
+        assert_eq!(cg.delta(0, 1), 0.0); // never bias a bare space
+        assert_eq!(bonus(&cg, &[7, 8]), 0.0);
+        assert_eq!(bonus(&cg, &[7, 8, 6]), 0.0);
+    }
+
+    #[test]
+    fn han_hotwords_respect_script_and_language_vocabulary() {
+        let pieces = ["<blk>", "雲", "啟", "云", "启", "AI", "▁the"].map(String::from);
+        let hant = [1, 2, 5, 6];
+        let cg = ContextGraph::from_phrases(&pieces, &hant, &["雲啟AI", "云启AI"], 1.0).unwrap();
+        assert_eq!(bonus(&cg, &[1, 2, 5]), 3.0);
+        assert_eq!(bonus(&cg, &[3, 4, 5]), 0.0);
+        assert!(ContextGraph::from_phrases(&pieces, &hant, &["云启", "雲✨", "the"], 1.0).is_none());
+        assert!(ContextGraph::from_phrases(&pieces, &hant, &["雲啟雲啟雲啟雲啟雲啟雲啟雲"], 1.0).is_none());
+    }
+
+    #[test]
+    fn chinese_sources_split_on_punctuation_and_keep_two_character_names() {
+        let pieces = ["<blk>", "云", "启", "星", "河", "科", "技", "我们"].map(String::from);
+        let allowed: Vec<u32> = (0..pieces.len() as u32).collect();
+        let cg = ContextGraph::from_sources(&pieces, &allowed, &[("我们，云启、星河科技。", 2.0)], 1.0).unwrap();
+        assert_eq!(bonus(&cg, &[1, 2]), 2.0);
+        assert_eq!(bonus(&cg, &[3, 4, 5, 6]), 4.0);
+        assert_eq!(bonus(&cg, &[7]), 0.0); // raw context still filters common single pieces
+    }
+
+    #[cfg(feature = "c-api")]
+    #[test]
+    fn hotword_lists_keep_names_and_skip_empty_entries() {
+        assert_eq!(hotword_list(" 云启、星河，通义千问;甲乙；丙丁,\r\n Tiny ASR\t"),
+                   ["云启", "星河", "通义千问", "甲乙", "丙丁", "Tiny ASR"]);
+        assert!(hotword_list(" ， \n、").is_empty());
+        assert_eq!(hotword_list(&"云启，".repeat(70)).len(), 64);
+    }
 
     #[test]
     fn aho_corasick_complete_and_partial_refund() {

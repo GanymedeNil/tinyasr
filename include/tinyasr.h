@@ -147,9 +147,13 @@ const char *tinyasr_session_finish(tinyasr_session *s);
 const char *tinyasr_session_lang(const tinyasr_session *s); /* the model's code for the session's language (valid while the models are loaded) */
 /* Context biasing from raw text (any may be NULL/empty): chat/contact title (highest priority), chat description/bio,
  * media caption. Common 1-piece words are filtered out automatically using the model's BPE vocabulary.
- * score <= 0 uses the default (1.5). Passing all NULL/empty clears biasing. */
+ * score <= 0 uses the default (1.3). Passing all NULL/empty clears biasing. */
 void tinyasr_session_set_context(tinyasr_session *s, const char *title, const char *description,
                                  const char *caption, float score);
+/* Replace context with up to 64 explicit UTF-8 phrases, separated by newlines, tabs, commas, semicolons or ，、；.
+ * Use the selected script, e.g. "云启科技、通义千问" for zh-Hans. NULL or empty clears. Strings are read during
+ * this call only. Score per token (<= 0 uses 1.3). Requires beam > 1 (or 0 for default), on full-context passes. */
+void tinyasr_session_set_hotwords(tinyasr_session *s, const char *hotwords, float score);
 void tinyasr_session_free(tinyasr_session *s);
 
 /* A recorded file, fed in chunks (16 kHz mono float; lang (exactly one), beam and err as for sessions): only the full-context pass,
@@ -160,6 +164,8 @@ void tinyasr_session_free(tinyasr_session *s);
 tinyasr_file *tinyasr_file_new(const tinyasr_models *m, const char *lang, uint32_t beam, char *err, size_t err_len);
 void tinyasr_file_set_context(tinyasr_file *f, const char *title, const char *description,
                               const char *caption, float score);
+/* Same list format, score and beam requirements as tinyasr_session_set_hotwords. */
+void tinyasr_file_set_hotwords(tinyasr_file *f, const char *hotwords, float score);
 void tinyasr_file_push(tinyasr_file *f, const float *pcm, size_t n);
 void tinyasr_file_finish(tinyasr_file *f);
 const char *tinyasr_file_lang(const tinyasr_file *f);

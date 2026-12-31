@@ -153,7 +153,9 @@ impl<'m> Session<'m> {
         self.ctx_graph = self.m.asr.build_context(self.lang, sources, score);
     }
 
-    /// Bias full-context re-decodes toward explicit hotword phrases. Pass empty `phrases` to clear.
+    /// Replace context with up to 64 hotwords (e.g. `&["云启科技", "通义千问"]` for `zh-Hans`).
+    /// Applies to full-context re-decodes with beam > 1. The greedy streaming tail is unchanged.
+    /// Each token earns `score` (<= 0 uses [`crate::DEFAULT_CONTEXT_SCORE`]). Pass `&[]` to clear.
     pub fn set_context_phrases(&mut self, phrases: &[&str], score: f32) {
         if phrases.is_empty() {
             self.ctx_graph = None;

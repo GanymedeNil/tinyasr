@@ -20,7 +20,13 @@ h1 { font-size: 20px; font-weight: 600; margin: 0 0 2px; }
 a { color: var(--accent); }
 .sub { color: var(--muted); font-size: 13px; }
 .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 12px; }
-button, select, label.file { max-width: 100%; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; }
+button, select, label.file, textarea { max-width: 100%; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; }
+.hotword-bar { display: grid; grid-template-columns: auto 1fr auto auto; }
+#hotwords { min-width: 0; resize: vertical; }
+@media (max-width: 620px) {
+  .hotword-bar { grid-template-columns: 1fr auto auto; }
+  #hotwords { grid-row: 2; grid-column: 1 / -1; }
+}
 button, label.file { cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.on { background: var(--live); border-color: var(--live); color: #fff; }
@@ -43,7 +49,7 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
 <main>
   <h1>tinyasr on device</h1>
   <div class="sub">Speech recognition running in this page (WebAssembly): no audio leaves the device.
-    <a href="https://github.com/dkaraush/tinyasr">tinyasr</a></div>
+    <a href="https://github.com/GanymedeNil/tinyasr">tinyasr</a></div>
   <div class="bar">
     <button id="mic" class="primary" disabled>● Record</button>
     <select id="model" disabled></select>
@@ -52,6 +58,15 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
     <button id="clear" disabled>Clear</button>
     <button id="save" hidden>Save audio</button>
   </div>
+  <div class="bar hotword-bar">
+    <label for="hotwords">中文热词 / Hotwords</label>
+    <textarea id="hotwords" rows="2" placeholder="李沐阳、云启科技、通义千问" aria-describedby="hotword-help"></textarea>
+    <label for="score">权重 / Score</label>
+    <select id="score">
+      <option>1.3</option><option selected>2.0</option><option>2.5</option><option>3.0</option>
+    </select>
+  </div>
+  <div class="sub" id="hotword-help">可选，最多 64 个词，用逗号、顿号或换行分隔。简繁体请与识别语言保持一致。</div>
   <div id="dl" hidden></div>
   <div id="status">Loading…</div>
   <div id="lid" hidden></div>
@@ -120,8 +135,7 @@ async function instantiate(m, name) {
 // session logic (streaming pass, re-decodes, Silero VAD, end of turn) is in the library; this only moves bytes and JSON.
 let x = null;
 const models = {};  // file -> tinyasr_models pointer
-const BEAM = 1;  // beam width of the full-context pass (0: the library's default, 4; 1: greedy): greedy, beam 4 is ~20% slower in wasm
-let S = 0, M = 0;
+let S = 0;
 function put(b) { const p = x.tinyasr_alloc(b.length); mem().set(b, p); return [p, b.length]; }
 function cstr(s) { return put(new TextEncoder().encode(s + "\0")); }
 function free([p, n]) { x.tinyasr_dealloc(p, n); }
@@ -149,15 +163,23 @@ function load(file, buf) {
 }
 // A session / file takes exactly one language (tinylid picks it, below); without one, or with several, the library
 // returns NULL and says why
-function create(make, lang) {
+function create({ file, lang, bias }, live) {
   const l = cstr(lang || ""), err = x.tinyasr_alloc(512);
   mem()[err] = 0;
-  const p = make(l[0], err, 512), e = str(err);
+  // Biasing needs beam search (0 selects the library default of 4). Keep greedy when empty.
+  const beam = bias ? 0 : 1;
+  const p = live ? x.tinyasr_session_new(models[file], l[0], x.tinyasr_clock(), beam, 0, err, 512)
+                 : x.tinyasr_file_new(models[file], l[0], beam, err, 512);
+  const e = str(err);
   free(l); x.tinyasr_dealloc(err, 512);
   if (!p) throw new Error(e || "could not start recognition");
+  if (bias) {
+    const words = cstr(bias.words);
+    const set = live ? x.tinyasr_session_set_hotwords : x.tinyasr_file_set_hotwords;
+    try { set(p, words[0], bias.score); } finally { free(words); }
+  }
   return p;
 }
-const newSession = lang => create((l, err, n) => x.tinyasr_session_new(M, l, x.tinyasr_clock(), BEAM, 0, err, n), lang);
 function stop() {
   if (!S) return;
   postMessage({ type: "events", ev: JSON.parse(str(x.tinyasr_session_finish(S))) });
@@ -178,13 +200,11 @@ onmessage = async ev => {
       postMessage({ type: "loaded", file: m.file, ms: performance.now() - t });
     } else if (m.type === "start") {
       stop();
-      M = models[m.file];
-      S = newSession(m.lang);
+      S = create(m, true);
     } else if (m.type === "replay") {
       // auto-detect switched the language: the old session is dropped (no events), a new one hears the recording so far
       if (S) { x.tinyasr_session_free(S); S = 0; }
-      M = models[m.file];
-      S = newSession(m.lang);
+      S = create(m, true);
       const ev = [];
       for (const c of m.chunks) ev.push(...JSON.parse(str(withPcm(c, p => x.tinyasr_session_push(S, p, c.length)))));
       postMessage({ type: "events", reset: true, ev });
@@ -197,7 +217,7 @@ onmessage = async ev => {
       stop();
       const t = performance.now();
       const totalSec = m.x.length / 16000;
-      const f = create((l, err, n) => x.tinyasr_file_new(models[m.file], l, BEAM, err, n), m.lang);
+      const f = create(m, false);
       const drain = () => {
         for (let r; (r = x.tinyasr_file_next(f));) {
           postMessage({ type: "events", ev: [{ type: "commit", words: JSON.parse(str(r)) }] });
@@ -583,7 +603,11 @@ function onWorker(ev) {
     busy(false);
   }
 }
-function busy(b) { ["mic", "model", "lang", "file"].forEach(id => $(id).disabled = b); }
+function busy(b) { ["mic", "model", "lang", "file", "hotwords", "score"].forEach(id => $(id).disabled = b); }
+function hotwords() {
+  const words = $("hotwords").value.trim();
+  return words ? { words, score: +$("score").value } : null;
+}
 // the language to recognize in: always one (picked by hand, or the last one tinylid was sure of)
 const theLang = () => auto() ? lastLang() : $("lang").value;
 
@@ -672,7 +696,7 @@ $("mic").onclick = async () => {
     await getModel(mi);
     recAudio = [];
     newPara();  // a new recording, a new paragraph
-    const rec = { lang: startLang, file: MODELS[mi].file, step: 0, busy: false, done: false, para: paras[paras.length - 1] };
+    const rec = { lang: startLang, file: MODELS[mi].file, bias: hotwords(), step: 0, busy: false, done: false, para: paras[paras.length - 1] };
     let peak = 0, heard = 0, raw = true;
     const onChunk = x => {
       for (const v of x) peak = Math.max(peak, Math.abs(v));
@@ -694,7 +718,7 @@ $("mic").onclick = async () => {
       if (auto()) autoStep(rec);
     };
     const { stream, ctx } = await openMic(true, onChunk);
-    worker.postMessage({ type: "start", file: MODELS[mi].file, lang: code(MODELS[mi].file, startLang || theLang()) });
+    worker.postMessage({ type: "start", file: rec.file, lang: code(rec.file, startLang || theLang()), bias: rec.bias });
     recording = { stream, ctx, rec };
     $("mic").disabled = false; $("mic").textContent = "■ Stop"; $("mic").classList.add("on");
     status(auto() ? `Listening… (${esc(langName(startLang))}, detecting the language)` : "Listening…");
@@ -754,7 +778,7 @@ async function switchTo(rec, r, sure = true) {
   if ((recording && recording.rec !== rec) || fileMode || rec.cleared || (rec.done && paras[paras.length - 1] !== rec.para)) return;  // something newer started meanwhile
   rec.lang = r.lang; rec.file = MODELS[mi].file;
   const live = recording?.rec === rec;
-  worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), chunks: recAudio.map(c => c.slice()), finish: !live });
+  worker.postMessage({ type: "replay", file: rec.file, lang: code(rec.file, r.lang), bias: rec.bias, chunks: recAudio.map(c => c.slice()), finish: !live });
   const what = `${esc(langName(r.lang))} (${sure ? "detected" : "likeliest, not sure"}, ${Math.round(100 * r.p)}%)`;
   status(live ? `Listening… ${what}` : `Done: ${what}`);
 }
@@ -855,10 +879,14 @@ async function transcribeFile(f) {
       await getModel(mi2);
     } else await getModel(mi);
     status("Transcribing…");
-    worker.postMessage({ type: "file", file, x, lang: code(file, L) }, [x.buffer]);
+    worker.postMessage({ type: "file", file, x, lang: code(file, L), bias: hotwords() }, [x.buffer]);
   } catch (err) { busy(false); status("Could not decode the file: " + esc(err.message)); }
 }
-$("file").onchange = () => $("file").files[0] && transcribeFile($("file").files[0]);
+$("file").onchange = () => {
+  const f = $("file").files[0];
+  $("file").value = ""; // allow retrying the same recording with different hotwords
+  if (f) transcribeFile(f);
+};
 document.addEventListener("dragover", ev => ev.preventDefault());
 document.addEventListener("drop", ev => { ev.preventDefault(); ev.dataTransfer.files[0] && transcribeFile(ev.dataTransfer.files[0]); });
 $("clear").onclick = clearText;

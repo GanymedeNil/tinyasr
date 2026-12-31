@@ -77,7 +77,9 @@ impl<'m> Transcription<'m> {
         self.ctx_graph = self.m.asr.build_context(self.lang, sources, score);
     }
 
-    /// Bias beam search toward explicit hotword phrases. Pass empty `phrases` to clear biasing.
+    /// Replace context with up to 64 hotwords (e.g. `&["雲啟科技", "通義千問"]` for `zh-Hant`).
+    /// Requires beam > 1. Each token earns `score` (<= 0 uses [`crate::DEFAULT_CONTEXT_SCORE`]).
+    /// Pass `&[]` to clear.
     pub fn set_context_phrases(&mut self, phrases: &[&str], score: f32) {
         if phrases.is_empty() {
             self.ctx_graph = None;
