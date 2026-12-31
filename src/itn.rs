@@ -8,15 +8,29 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::ops::Range;
 
+mod homophones;
+use homophones::Hints;
+
 /// Format spoken Chinese numbers, dates, clocks and fractions without loading a model.
 ///
 /// ```
 /// assert_eq!(tinyasr::normalize_zh("二〇二四年五月一日下午三点半"), "2024年5月1日下午3:30");
 /// ```
 pub fn normalize_zh(text: &str) -> String {
+    normalize_zh_with_hotwords(text, &[])
+}
+
+/// As [`normalize_zh`], with explicit names to preserve and disambiguate.
+///
+/// ```
+/// assert_eq!(tinyasr::normalize_zh_with_hotwords("打开100度，水温100度", &["百度"]), "打开百度，水温100度");
+/// ```
+pub fn normalize_zh_with_hotwords(text: &str, phrases: &[&str]) -> String {
+    let mut itn = ChineseItn::new();
+    itn.protect(phrases);
     let mut out = String::new();
     let mut pos = 0;
-    for (span, value) in edits(text, &[]) {
+    for (span, value) in itn.edits(text) {
         out.push_str(&text[pos..span.start]);
         out.push_str(&value);
         pos = span.end;
@@ -28,6 +42,7 @@ pub fn normalize_zh(text: &str) -> String {
 pub(crate) struct ChineseItn {
     pub enabled: bool,
     protected: Vec<String>,
+    hints: Hints,
 }
 
 impl ChineseItn {
@@ -35,10 +50,12 @@ impl ChineseItn {
         Self {
             enabled: true,
             protected: Vec::new(),
+            hints: Hints::default(),
         }
     }
 
     pub fn protect(&mut self, phrases: &[&str]) {
+        self.hints = Hints::from_phrases(phrases);
         self.protected = phrases
             .iter()
             .take(crate::context::MAX_HOTWORDS)
@@ -46,6 +63,28 @@ impl ChineseItn {
             .filter(|s| s.chars().any(numeral))
             .map(String::from)
             .collect();
+    }
+
+    pub fn set_sources(&mut self, sources: &[(&str, f32)]) {
+        self.protected.clear();
+        self.hints = Hints::from_sources(sources);
+    }
+
+    // All spans refer to the original input. Do not re-normalize a restored name.
+    fn edits(&self, text: &str) -> Vec<(Range<usize>, String)> {
+        let mut out = Vec::new();
+        let mut start = 0;
+        for (span, value) in self.hints.corrections(text) {
+            // Both neighbours can identify the same conjunction.
+            if span.start < start {
+                continue;
+            }
+            number_edits(&text[start..span.start], start, &self.protected, &mut out);
+            start = span.end;
+            out.push((span, value));
+        }
+        number_edits(&text[start..], start, &self.protected, &mut out);
+        out
     }
 
     /// Apply edits after timing. Keep the first join flag and the full interval of
@@ -64,7 +103,7 @@ impl ChineseItn {
             starts.push(text.len());
             text.push_str(&w.text);
         }
-        for (span, value) in edits(&text, &self.protected).into_iter().rev() {
+        for (span, value) in self.edits(&text).into_iter().rev() {
             let first = starts.partition_point(|&p| p <= span.start) - 1;
             let last = starts.partition_point(|&p| p < span.end) - 1;
             let from = span.start - starts[first];
@@ -326,8 +365,10 @@ fn expression(before: &str, s: &str, raw: &str) -> Option<(usize, String)> {
     Some((n, value))
 }
 
-fn edits(text: &str, protected: &[String]) -> Vec<(Range<usize>, String)> {
-    let mut out = Vec::new();
+fn number_edits(text: &str, offset: usize, protected: &[String], out: &mut Vec<(Range<usize>, String)>) {
+    if text.is_empty() {
+        return;
+    }
     // Reserve names before parsing, even if a number starts just before a
     // protected term. Never consume the 一 of 一起 as a preceding number's units.
     let mut keep = Vec::new();
@@ -336,18 +377,25 @@ fn edits(text: &str, protected: &[String]) -> Vec<(Range<usize>, String)> {
         .map(String::as_str)
         .chain(["一起", "一共", "一样", "一樣", "一直"])
     {
-        keep.extend(text.match_indices(phrase).map(|(i, p)| i..i + p.len()));
+        keep.extend(text.match_indices(phrase).filter_map(|(i, p)| {
+            // The last two characters of 一百度 or 两百度 are part of a quantity.
+            let end = i + p.len();
+            if p == "百度" && text[..i].ends_with(numeral) || p.chars().all(numeral) && text[end..].starts_with('度') {
+                None
+            } else {
+                Some(i..end)
+            }
+        }));
     }
     keep.sort_unstable_by_key(|r| r.start);
     let mut start = 0;
     for span in keep {
         if start < span.start {
-            scan(&text[start..span.start], start, &mut out);
+            scan(&text[start..span.start], offset + start, out);
         }
         start = start.max(span.end);
     }
-    scan(&text[start..], start, &mut out);
-    out
+    scan(&text[start..], offset + start, out);
 }
 
 fn scan(text: &str, offset: usize, out: &mut Vec<(Range<usize>, String)>) {
