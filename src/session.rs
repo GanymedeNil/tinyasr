@@ -148,7 +148,7 @@ impl<'m> Session<'m> {
     /// Bias full-context re-decodes toward rare / OOV words automatically extracted from prioritized raw text sources
     /// `(text, weight)`. Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear.
     pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
-        self.itn.set_sources(sources);
+        self.itn.protect(&[]);
         if sources.is_empty() || sources.iter().all(|(s, w)| s.trim().is_empty() || *w <= 0.0) {
             self.ctx_graph = None;
             return;
@@ -157,8 +157,7 @@ impl<'m> Session<'m> {
     }
 
     /// Replace context with up to 64 hotwords (e.g. `&["云启科技", "通义千问"]` for `zh-Hans`).
-    /// Beam bias applies to full-context re-decodes with beam > 1. At any beam width,
-    /// Chinese ITN also uses the spellings for contextual pinyin correction.
+    /// Applies to full-context re-decodes with beam > 1. The greedy streaming tail is unchanged.
     /// Each token earns `score` (<= 0 uses [`crate::DEFAULT_CONTEXT_SCORE`]). Pass `&[]` to clear.
     pub fn set_context_phrases(&mut self, phrases: &[&str], score: f32) {
         self.itn.protect(phrases);
@@ -169,8 +168,8 @@ impl<'m> Session<'m> {
         self.ctx_graph = self.m.asr.build_context_phrases(self.lang, phrases, score);
     }
 
-    /// Toggle Chinese number and date formatting and context-based name correction.
-    /// Enabled by default for `zh`. Disabling it leaves beam search biasing active.
+    /// Enable or disable Chinese number and date formatting before feeding audio.
+    /// Enabled by default for `zh` languages. Explicit hotwords keep their spelling.
     pub fn set_chinese_itn(&mut self, enabled: bool) {
         self.itn.enabled = enabled;
     }

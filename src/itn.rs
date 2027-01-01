@@ -8,30 +8,15 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::ops::Range;
 
-mod homophones;
-mod pinyin;
-use homophones::Hints;
-
 /// Format spoken Chinese numbers, dates, clocks and fractions without loading a model.
 ///
 /// ```
 /// assert_eq!(tinyasr::normalize_zh("二〇二四年五月一日下午三点半"), "2024年5月1日下午3:30");
 /// ```
 pub fn normalize_zh(text: &str) -> String {
-    normalize_zh_with_hotwords(text, &[])
-}
-
-/// As [`normalize_zh`], with contextual Mandarin pinyin matching for explicit hotwords.
-///
-/// ```
-/// assert_eq!(tinyasr::normalize_zh_with_hotwords("请联系张伟老师", &["张炜"]), "请联系张炜老师");
-/// ```
-pub fn normalize_zh_with_hotwords(text: &str, phrases: &[&str]) -> String {
-    let mut itn = ChineseItn::new();
-    itn.protect(phrases);
     let mut out = String::new();
     let mut pos = 0;
-    for (span, value) in itn.edits(text) {
+    for (span, value) in edits(text, &[]) {
         out.push_str(&text[pos..span.start]);
         out.push_str(&value);
         pos = span.end;
@@ -43,7 +28,6 @@ pub fn normalize_zh_with_hotwords(text: &str, phrases: &[&str]) -> String {
 pub(crate) struct ChineseItn {
     pub enabled: bool,
     protected: Vec<String>,
-    hints: Hints,
 }
 
 impl ChineseItn {
@@ -51,12 +35,10 @@ impl ChineseItn {
         Self {
             enabled: true,
             protected: Vec::new(),
-            hints: Hints::default(),
         }
     }
 
     pub fn protect(&mut self, phrases: &[&str]) {
-        self.hints = Hints::from_phrases(phrases);
         self.protected = phrases
             .iter()
             .take(crate::context::MAX_HOTWORDS)
@@ -66,34 +48,11 @@ impl ChineseItn {
             .collect();
     }
 
-    pub fn set_sources(&mut self, sources: &[(&str, f32)]) {
-        self.protected.clear();
-        self.hints = Hints::from_sources(sources);
-    }
-
-    // All spans refer to the original input. Do not re-normalize a restored name.
-    fn edits(&self, text: &str) -> Vec<(Range<usize>, String)> {
-        let mut out = Vec::new();
-        let mut start = 0;
-        for (span, value) in self.hints.corrections(text) {
-            number_edits(&text[start..span.start], start, &self.protected, &mut out);
-            start = span.end;
-            spelling_edits(text, span, value, &mut out);
-        }
-        number_edits(&text[start..], start, &self.protected, &mut out);
-        out
-    }
-
     /// Apply edits after timing. Keep the first join flag and the full interval of
     /// merged words. Work backwards so untouched offsets (including punctuation)
     /// stay valid even when the replacement changes the byte count.
     pub fn words(&self, lang: &str, mut words: Vec<Word>) -> Vec<Word> {
-        if !self.enabled
-            || !lang
-                .split(['-', '_'])
-                .next()
-                .is_some_and(|l| l.eq_ignore_ascii_case("zh"))
-        {
+        if !self.enabled || !lang.split(['-', '_']).next().is_some_and(|l| l.eq_ignore_ascii_case("zh")) {
             return words;
         }
         let mut text = String::new();
@@ -105,7 +64,7 @@ impl ChineseItn {
             starts.push(text.len());
             text.push_str(&w.text);
         }
-        for (span, value) in self.edits(&text).into_iter().rev() {
+        for (span, value) in edits(&text, &self.protected).into_iter().rev() {
             let first = starts.partition_point(|&p| p <= span.start) - 1;
             let last = starts.partition_point(|&p| p < span.end) - 1;
             let from = span.start - starts[first];
@@ -122,49 +81,6 @@ impl ChineseItn {
             }
         }
         words
-    }
-}
-
-// Keep character timestamps for substitutions. When one written number maps
-// to several sounds, merge only the changed middle of the word.
-fn spelling_edits(text: &str, span: Range<usize>, value: String, out: &mut Vec<(Range<usize>, String)>) {
-    let src = &text[span.clone()];
-    // A space inserted for join=false belongs to neither timed word. Do not
-    // trim the edit down to a byte range ending inside that virtual space.
-    if src.contains(char::is_whitespace) {
-        out.push((span, value));
-        return;
-    }
-    if src.chars().count() == value.chars().count() {
-        for ((i, c), d) in src.char_indices().zip(value.chars()) {
-            if c != d {
-                let pos = span.start + i;
-                out.push((pos..pos + c.len_utf8(), d.to_string()));
-            }
-        }
-        return;
-    }
-    let same = |(a, b): &(char, char)| a == b;
-    let left: usize = src
-        .chars()
-        .zip(value.chars())
-        .take_while(same)
-        .map(|(c, _)| c.len_utf8())
-        .sum();
-    let right: usize = src[left..]
-        .chars()
-        .rev()
-        .zip(value[left..].chars().rev())
-        .take_while(same)
-        .map(|(c, _)| c.len_utf8())
-        .sum();
-    if left + right >= src.len().min(value.len()) {
-        out.push((span, value));
-    } else {
-        out.push((
-            span.start + left..span.end - right,
-            value[left..value.len() - right].into(),
-        ));
     }
 }
 
@@ -344,13 +260,6 @@ fn clock(before: &str, s: &str, raw: &str) -> Option<(usize, String)> {
 /// unit or another strong cue, so 一起, 一点也不 and 星期五 keep their spelling.
 fn expression(before: &str, s: &str, raw: &str) -> Option<(usize, String)> {
     let tail = &s[raw.len()..];
-    if tail.starts_with('度')
-        && raw.chars().count() == 1
-        && homophones::measurement(before)
-        && let Some(scale) = unit(raw.chars().next()?)
-    {
-        return Some((raw.len(), scale.to_string()));
-    }
     if let Some(rhs) = tail.strip_prefix("分之") {
         let unsigned = rhs.strip_prefix(['负', '負']).unwrap_or(rhs);
         let sign = if rhs == unsigned { "" } else { "-" };
@@ -377,11 +286,10 @@ fn expression(before: &str, s: &str, raw: &str) -> Option<(usize, String)> {
     }
     let (n, value) = scalar(s)?;
     let count = raw.chars().count();
-    let date =
-        tail.starts_with('年') || raw.starts_with(['零', '〇', '0']) && tail.starts_with(['月', '日', '号', '號']);
+    let date = tail.starts_with('年') || raw.starts_with(['零', '〇', '0']) && tail.starts_with(['月', '日', '号', '號']);
     let measured = tail.starts_with([
-        '年', '月', '日', '号', '號', '元', '块', '塊', '岁', '歲', '米', '克', '斤', '吨', '噸', '秒', '折', '倍',
-        '层', '層',
+        '年', '月', '日', '号', '號', '元', '块', '塊', '岁', '歲', '米', '克', '斤', '吨', '噸', '秒', '折', '倍', '层',
+        '層',
     ]) || starts(
         tail,
         &[
@@ -418,10 +326,8 @@ fn expression(before: &str, s: &str, raw: &str) -> Option<(usize, String)> {
     Some((n, value))
 }
 
-fn number_edits(text: &str, offset: usize, protected: &[String], out: &mut Vec<(Range<usize>, String)>) {
-    if text.is_empty() {
-        return;
-    }
+fn edits(text: &str, protected: &[String]) -> Vec<(Range<usize>, String)> {
+    let mut out = Vec::new();
     // Reserve names before parsing, even if a number starts just before a
     // protected term. Never consume the 一 of 一起 as a preceding number's units.
     let mut keep = Vec::new();
@@ -430,27 +336,18 @@ fn number_edits(text: &str, offset: usize, protected: &[String], out: &mut Vec<(
         .map(String::as_str)
         .chain(["一起", "一共", "一样", "一樣", "一直"])
     {
-        keep.extend(text.match_indices(phrase).filter_map(|(i, p)| {
-            let end = i + p.len();
-            // A hotword starting with a place value can overlap a measured quantity.
-            let scale_in_quantity = p.starts_with(|c| unit(c).is_some())
-                && (text[..i].ends_with(numeral) || p.ends_with('度') && homophones::measurement(&text[..i]));
-            if scale_in_quantity || p.chars().all(numeral) && text[end..].starts_with('度') {
-                None
-            } else {
-                Some(i..end)
-            }
-        }));
+        keep.extend(text.match_indices(phrase).map(|(i, p)| i..i + p.len()));
     }
     keep.sort_unstable_by_key(|r| r.start);
     let mut start = 0;
     for span in keep {
         if start < span.start {
-            scan(&text[start..span.start], offset + start, out);
+            scan(&text[start..span.start], start, &mut out);
         }
         start = start.max(span.end);
     }
-    scan(&text[start..], offset + start, out);
+    scan(&text[start..], start, &mut out);
+    out
 }
 
 fn scan(text: &str, offset: usize, out: &mut Vec<(Range<usize>, String)>) {
@@ -480,10 +377,7 @@ fn scan(text: &str, offset: usize, out: &mut Vec<(Range<usize>, String)>) {
             continue;
         }
         let before = &text[..i];
-        if before.ends_with("星期")
-            || before.ends_with(['周', '週'])
-            || before.ends_with("礼拜")
-            || before.ends_with("禮拜")
+        if before.ends_with("星期") || before.ends_with(['周', '週']) || before.ends_with("礼拜") || before.ends_with("禮拜")
         {
             i += c.len_utf8();
             continue;

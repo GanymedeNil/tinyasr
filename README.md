@@ -2,11 +2,11 @@
 
 **tinyasr** is a lightweight speech recognition library and collection of quantized INT4 Zipformer models bringing competitive, multilingual ASR accuracy at a tiny download size (~30–38 MiB per model) for 75 languages to every device — mobile, desktop, and browser (WebAssembly).
 
-### 中文热词、拼音纠错与数字转换
+### 中文热词与数字转换
 
-在仓库根目录运行 `python3 -m http.server 8000 --bind 127.0.0.1`，打开[本地演示](http://127.0.0.1:8000/web/)，选择 Chinese 和简体或繁体。在「中文热词」填入人名、公司或产品的目标写法，例如 `张炜、林语彤、星宸助手`，再录音或选择文件。
+这个 fork 支持简繁体中文热词，以及年份、日期、时刻、金额、百分比、分数和连续读数的书面化。沿用仓库里的中文模型，录音和文件转写都可用。
 
-本 fork 根据用户词表、拼音相似度和邻近词语消除歧义。例如配置「张炜」后，「请联系张伟老师」可转写为「请联系张炜老师」。留空词表会停用拼音纠错。年份、时刻、金额、百分比等数字转换默认开启。原生和网页端都使用内置的[离线拼音表](src/itn/pinyin.rs)（[Unicode 数据许可](src/itn/UNICODE-LICENSE.txt)）。
+在仓库根目录运行 `python3 -m http.server 8000 --bind 127.0.0.1`，打开[本地演示](http://127.0.0.1:8000/web/)，选择 Chinese 和简体或繁体。在「中文热词」中填入 `李沐阳、云启科技、通义千问`，再录音或选择文件。数字转换默认开启，可独立关闭。
 
 详见[中文使用说明、Rust 和 C 接口、转换示例](docs/chinese.md)。
 

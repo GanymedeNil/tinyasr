@@ -71,7 +71,7 @@ impl<'m> Transcription<'m> {
     /// Common words that the model already knows as a single BPE token are filtered out automatically.
     /// Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear biasing.
     pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
-        self.itn.set_sources(sources);
+        self.itn.protect(&[]);
         if sources.is_empty() || sources.iter().all(|(s, w)| s.trim().is_empty() || *w <= 0.0) {
             self.ctx_graph = None;
             return;
@@ -80,8 +80,7 @@ impl<'m> Transcription<'m> {
     }
 
     /// Replace context with up to 64 hotwords (e.g. `&["雲啟科技", "通義千問"]` for `zh-Hant`).
-    /// With beam > 1 each token earns `score` (<= 0 uses [`crate::DEFAULT_CONTEXT_SCORE`]).
-    /// Chinese ITN also uses the spellings for contextual pinyin correction at any beam width.
+    /// Requires beam > 1. Each token earns `score` (<= 0 uses [`crate::DEFAULT_CONTEXT_SCORE`]).
     /// Pass `&[]` to clear.
     pub fn set_context_phrases(&mut self, phrases: &[&str], score: f32) {
         self.itn.protect(phrases);
@@ -92,8 +91,8 @@ impl<'m> Transcription<'m> {
         self.ctx_graph = self.m.asr.build_context_phrases(self.lang, phrases, score);
     }
 
-    /// Toggle Chinese number and date formatting and context-based name correction.
-    /// Enabled by default for `zh`. Disabling it leaves beam search biasing active.
+    /// Enable or disable Chinese number and date formatting before feeding audio.
+    /// Enabled by default for `zh` languages. Explicit hotwords keep their spelling.
     pub fn set_chinese_itn(&mut self, enabled: bool) {
         self.itn.enabled = enabled;
     }

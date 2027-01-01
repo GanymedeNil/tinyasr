@@ -70,7 +70,7 @@ use alloc::vec::Vec;
 
 pub use context::DEFAULT_CONTEXT_SCORE;
 pub use file::Transcription;
-pub use itn::{normalize_zh, normalize_zh_with_hotwords};
+pub use itn::normalize_zh;
 pub use session::Session;
 pub use vad::{Vad, VadState};
 
