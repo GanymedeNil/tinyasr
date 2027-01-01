@@ -8,6 +8,8 @@
 
 在仓库根目录运行 `python3 -m http.server 8000 --bind 127.0.0.1`，打开[本地演示](http://127.0.0.1:8000/web/)，选择 Chinese 和简体或繁体。在「中文热词」中填入 `李沐阳、云启科技、通义千问`，再录音或选择文件。数字转换默认开启，可独立关闭。
 
+录音停止或音视频文件转写完成后，点击转写框上方的「导出 SRT」或「导出 VTT」，即可下载按句分段、带起止时间的字幕。多段录音可分别选择导出。
+
 详见[中文使用说明、Rust 和 C 接口、转换示例](docs/chinese.md)。
 
 **Upstream Web Demo** (original version): https://dkaraush.github.io/tinyasr/web/
